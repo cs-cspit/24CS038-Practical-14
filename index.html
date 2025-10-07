@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Practical 14 - Admin Dashboard</title>
+  <style>
+    :root{font-family:system-ui,-apple-system,Segoe UI,Roboto,'Helvetica Neue',Arial}
+    body{margin:0;background:#fdfdfd;color:#1f2937}
+    header{background:#f3f4f6;color:#111;padding:16px 24px;display:flex;align-items:center;justify-content:space-between;box-shadow:0 2px 4px rgba(0,0,0,.08)}
+    .container{max-width:1000px;margin:24px auto;padding:16px;background:#ffffff;border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.06)}
+    .login{display:flex;gap:8px;align-items:center}
+    input[type=text]{padding:8px;border:1px solid #d1d5db;border-radius:6px}
+    button{background:#3b82f6;color:#fff;padding:8px 12px;border:none;border-radius:6px;cursor:pointer}
+    table{width:100%;border-collapse:collapse;margin-top:16px}
+    th,td{padding:8px;border-bottom:1px solid #e5e7eb;text-align:left}
+    .muted{color:#6b7280}
+    .actions button{margin-right:6px;background:#6b7280}
+    .btn-danger{background:#ef4444}
+    .btn-toggle{background:#10b981}
+    .hidden{display:none !important}
+    #edit-modal{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.05)}
+    .status-active{color:#059669;font-weight:600}
+    .status-inactive{color:#b91c1c;font-weight:600}
+    .notice{background:#fef9c3;padding:10px;border-radius:6px;margin-bottom:12px}
+    .flex{display:flex;align-items:center;gap:8px}
+    .small{font-size:13px;color:#374151}
+    select,input[type=text]{border:1px solid #d1d5db;border-radius:6px;padding:6px}
+  </style>
+</head>
+<body>
+  <header>
+    <div><strong>Practical 14</strong> — Admin Dashboard</div>
+    <div id="header-right"></div>
+  </header>
+
+  <main class="container">
+    <div id="notice" class="notice hidden"></div>
+
+    <section id="login-section">
+      <h3>Login (demo)</h3>
+      <div class="flex">
+        <input id="username" type="text" placeholder="enter username (e.g. admin, alice)" />
+        <button id="login-btn">Login</button>
+      </div>
+      <p class="small">This demo logs in by username only. Use 'admin' to access admin features.</p>
+    </section>
+
+    <section id="dashboard" class="hidden">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h3>Users</h3>
+        <div class="small">Logged in as <span id="me-username"></span> (<span id="me-role"></span>)</div>
+      </div>
+
+      <table id="users-table">
+        <thead>
+          <tr><th>ID</th><th>Username</th><th>Email</th><th>Role</th><th>Status</th><th>Created</th><th>Actions</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <!-- Edit modal (simple inline) -->
+  <div id="edit-modal" class="hidden" style="position:fixed;inset:0;">
+      <div style="background:#fff;padding:16px;border-radius:8px;box-shadow:0 8px 36px rgba(0,0,0,.16);min-width:320px">
+        <h4>Edit User</h4>
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <input id="edit-id" type="hidden" />
+          <label>Username <input id="edit-username" type="text" disabled /></label>
+          <label>Email <input id="edit-email" type="text" /></label>
+          <label>Role <select id="edit-role"><option value="user">user</option><option value="admin">admin</option></select></label>
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px">
+            <button id="edit-cancel">Cancel</button>
+            <button id="edit-save">Save</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </main>
+
+  <script>
+    const API = (action, data) => {
+      return fetch('index.php?action=' + action, {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify(data || {})
+      }).then(r => r.json());
+    };
+
+    const qs = s => document.querySelector(s);
+
+    const noticeEl = qs('#notice');
+    function showNotice(msg, timeout=3000) {
+      noticeEl.textContent = msg; noticeEl.classList.remove('hidden');
+      setTimeout(()=> noticeEl.classList.add('hidden'), timeout);
+    }
+
+    // Login
+    qs('#login-btn').addEventListener('click', async ()=>{
+      const username = qs('#username').value.trim();
+      if (!username) return showNotice('Enter username');
+      const res = await API('login', {username});
+      if (res.success) {
+        initAfterLogin(res.user);
+      } else {
+        showNotice(res.error || 'Login failed');
+      }
+    });
+
+    // Check session on load
+    (async function(){
+      const res = await fetch('index.php?action=me').then(r=>r.json());
+      if (res.success) initAfterLogin(res.user, true);
+    })();
+
+    async function initAfterLogin(user, silent=false) {
+      qs('#login-section').classList.add('hidden');
+      qs('#dashboard').classList.remove('hidden');
+      qs('#me-username').textContent = user.username;
+      qs('#me-role').textContent = user.role;
+      // show logout in header
+      qs('#header-right').innerHTML = `<button id="logout">Logout</button>`;
+      qs('#logout').addEventListener('click', async ()=>{
+        await API('logout');
+        location.reload();
+      });
+      if (!silent) showNotice('Logged in as ' + user.username);
+      loadUsers();
+    }
+
+    async function loadUsers(){
+      const res = await fetch('index.php?action=list').then(r=>r.json());
+      if (!res.success) {
+        showNotice(res.error || 'Failed to load users');
+        return;
+      }
+      const tbody = qs('#users-table tbody'); tbody.innerHTML = '';
+      for (const u of res.users) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${u.id}</td>
+          <td>${u.username}</td>
+          <td>${u.email}</td>
+          <td>${u.role}</td>
+          <td class="${u.status? 'status-active':'status-inactive'}">${u.status? 'Active':'Inactive'}</td>
+          <td class="muted">${u.created_at}</td>
+          <td class="actions"></td>
+        `;
+        const actionsTd = tr.querySelector('.actions');
+        // Edit
+        const btnEdit = document.createElement('button'); btnEdit.textContent='Edit';
+        btnEdit.addEventListener('click', ()=> openEdit(u));
+        // Delete
+        const btnDelete = document.createElement('button'); btnDelete.textContent='Delete'; btnDelete.classList.add('btn-danger');
+        btnDelete.addEventListener('click', ()=> doDelete(u.id));
+        // Toggle
+        const btnToggle = document.createElement('button'); btnToggle.textContent = u.status? 'Disable':'Enable'; btnToggle.classList.add('btn-toggle');
+        btnToggle.addEventListener('click', ()=> doToggle(u.id));
+
+        actionsTd.appendChild(btnEdit);
+        actionsTd.appendChild(btnDelete);
+        actionsTd.appendChild(btnToggle);
+
+        tbody.appendChild(tr);
+      }
+    }
+
+    function openEdit(u){
+      qs('#edit-id').value = u.id;
+      qs('#edit-username').value = u.username;
+      qs('#edit-email').value = u.email;
+      qs('#edit-role').value = u.role;
+      qs('#edit-modal').classList.remove('hidden');
+    }
+
+    qs('#edit-cancel').addEventListener('click', ()=> qs('#edit-modal').classList.add('hidden'));
+    qs('#edit-save').addEventListener('click', async ()=>{
+      const id = parseInt(qs('#edit-id').value,10);
+      const email = qs('#edit-email').value.trim();
+      const role = qs('#edit-role').value;
+      if (!email) return showNotice('Email required');
+      const res = await API('update', {id, email, role});
+      if (res.success) { showNotice('Saved'); qs('#edit-modal').classList.add('hidden'); loadUsers(); }
+      else showNotice(res.error || 'Save failed');
+    });
+
+    async function doDelete(id){
+      if (!confirm('Delete user #' + id + '?')) return;
+      const res = await API('delete', {id});
+      if (res.success) { showNotice('Deleted'); loadUsers(); }
+      else showNotice(res.error || 'Delete failed');
+    }
+
+    async function doToggle(id){
+      const res = await API('toggle_status', {id});
+      if (res.success) { showNotice('Status toggled'); loadUsers(); }
+      else showNotice(res.error || 'Toggle failed');
+    }
+
+  </script>
+</body>
+</html>
